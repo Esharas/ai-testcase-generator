@@ -2,10 +2,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from backend.ai_service import generate_test_cases
+from backend.ai_service import (
+    generate_test_cases,
+    analyze_requirement,
+    GeminiServiceError
+)
 from backend.excel_exporter import export_test_cases_to_excel
-from backend.ai_service import analyze_requirement
-
 import os
 import uuid
 

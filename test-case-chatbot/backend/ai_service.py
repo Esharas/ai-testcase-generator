@@ -1,21 +1,102 @@
+
 import os
 import json
+
 from dotenv import load_dotenv
 from google import genai
-import time
+from google.genai import errors
+
+
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
 
 load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY")
+API_KEY = os.getenv("GEMINI_API_KEY")
 
-if not api_key:
+if not API_KEY:
     raise ValueError("GEMINI_API_KEY is not set")
 
-client = genai.Client(api_key=api_key)
+MODEL = "gemini-3.6-flash"
+
+# Create one client and reuse it
+client = genai.Client(api_key=API_KEY)
+
+
+# --------------------------------------------------
+# CUSTOM ERROR HANDLING
+# --------------------------------------------------
+
+class GeminiServiceError(Exception):
+
+    def __init__(self, status_code, message):
+        self.status_code = status_code
+        super().__init__(message)
+
+
+# --------------------------------------------------
+# SHARED GEMINI FUNCTION
+# --------------------------------------------------
+
+def call_gemini(prompt):
+
+    try:
+
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt,
+            config={
+                "response_mime_type": "application/json"
+            }
+        )
+
+        if not response.text:
+            raise GeminiServiceError(
+                502,
+                "Gemini returned an empty response."
+            )
+
+        try:
+            return json.loads(response.text)
+
+        except json.JSONDecodeError as e:
+            raise GeminiServiceError(
+                502,
+                "Gemini returned invalid JSON. Please try again."
+            ) from e
+
+    except errors.APIError as e:
+
+        status_code = getattr(e, "code", 500) or 500
+        message = getattr(e, "message", str(e))
+
+        if status_code == 429:
+            raise GeminiServiceError(
+                429,
+                "Gemini API quota or rate limit exceeded. "
+                "Please wait and try again. Check your Google AI Studio usage."
+            ) from e
+
+        if status_code in (500, 502, 503, 504, 529):
+            raise GeminiServiceError(
+                503,
+                "Gemini is temporarily unavailable. Please try again later."
+            ) from e
+
+        raise GeminiServiceError(
+            status_code,
+            f"Gemini API error: {message}"
+        ) from e
+
+
+# --------------------------------------------------
+# REQUIREMENT ANALYSIS
+# --------------------------------------------------
 
 def analyze_requirement(requirement: str):
 
-    prompt = f"""
+    prompt = """
 You are a senior QA engineer and requirements analyst.
 
 Analyze the following software requirement for quality,
@@ -52,84 +133,29 @@ Use exactly this structure:
 {{
     "quality_score": 75,
     "quality_level": "Good",
-    "strengths": [
-        "..."
-    ],
-    "issues": [
-        "..."
-    ],
-    "missing_information": [
-        "..."
-    ],
-    "ambiguities": [
-        "..."
-    ],
-    "recommended_improvements": [
-        "..."
-    ],
-    "questions_for_product_owner": [
-        "..."
-    ],
+    "strengths": ["..."],
+    "issues": ["..."],
+    "missing_information": ["..."],
+    "ambiguities": ["..."],
+    "recommended_improvements": ["..."],
+    "questions_for_product_owner": ["..."],
     "testability": "Partially Testable"
 }}
 
 Do not generate test cases.
 Focus only on requirement quality analysis.
-"""
+""".replace("{requirement}", requirement)
 
-    max_retries = 3
+    return call_gemini(prompt)
 
-    for attempt in range(max_retries):
 
-        try:
-
-            response = client.models.generate_content(
-                model="gemini-3.6-flash",
-                contents=prompt,
-                config={
-                    "response_mime_type": "application/json"
-                }
-            )
-
-            text = response.text.strip()
-
-            break
-
-        except Exception as e:
-
-            error_message = str(e)
-
-            if "503" in error_message and attempt < max_retries - 1:
-
-                wait_time = 3 * (attempt + 1)
-
-                print(
-                    f"Gemini temporarily unavailable. "
-                    f"Retrying in {wait_time} seconds..."
-                )
-
-                time.sleep(wait_time)
-
-            else:
-
-                raise
-
-    try:
-
-        return json.loads(text)
-
-    except json.JSONDecodeError as e:
-
-        print("Gemini returned invalid JSON:")
-        print(text)
-
-        raise ValueError(
-            f"Gemini returned invalid JSON: {str(e)}"
-        )
+# --------------------------------------------------
+# GENERATE TEST CASES
+# --------------------------------------------------
 
 def generate_test_cases(requirement: str):
 
-    prompt = f"""
+    prompt = """
 You are an expert QA engineer.
 
 Generate detailed software test cases for this requirement:
@@ -155,11 +181,6 @@ Each test case must have exactly these fields:
         "step": "1. First test step",
         "test_data": "Test data",
         "expected_result": "Expected result"
-      }},
-      {{
-        "step": "2. Second test step",
-        "test_data": "Test data",
-        "expected_result": "Expected result"
       }}
     ],
     "test_results": "Not Executed",
@@ -171,8 +192,7 @@ Each test case must have exactly these fields:
   }}
 ]
 
-
-Coverage rules:
+COVERAGE RULES:
 
 - Analyze the requirement deeply before generating test cases.
 - Generate comprehensive test coverage.
@@ -181,17 +201,15 @@ Coverage rules:
 - Do not generate test cases just to increase the count.
 - Every test case must cover a meaningful scenario or risk.
 - Do not create duplicate or nearly identical test cases.
-- Make sure important business rules have both positive and negative coverage.
-- Make sure boundary conditions are tested.
-- Make sure failure and recovery scenarios are tested.
-- Cover the requirement from every relevant testing angle.
+- Important business rules must have positive and negative coverage.
+- Include boundary conditions.
+- Include failure and recovery scenarios.
+- Cover every relevant testing angle.
 
-Consider ALL relevant testing angles below.
+TESTING CATEGORIES:
 
-For each category, determine whether it applies to the requirement.
-If it applies, generate at least 1 meaningful test case for that category.
-
-Testing categories:
+Consider all the following categories.
+Only include categories relevant to the requirement.
 
 1. Positive / happy path
 2. Negative scenarios
@@ -229,77 +247,24 @@ Testing categories:
 34. Regression scenarios
 35. Usability
 
-Only include categories that are relevant to the requirement.
-
-For every test case:
+FOR EVERY TEST CASE:
 
 - Give a unique test case ID.
 - Give a meaningful title.
 - Include the requirement ID.
 - Provide preconditions and description.
 - Provide clear and executable test steps.
+- Each test case should contain 3 to 7 detailed test steps.
 - Provide appropriate test data.
 - Provide expected results.
 - Assign priority.
 - Assign severity.
 - Avoid duplicate or nearly identical test cases.
 
-Each test case should contain 3 to 7 detailed test steps.
-
 Return ONLY valid JSON.
 Do not return Markdown.
 Do not return ```json.
 Return only the JSON array.
-"""
+""".replace("{requirement}", requirement)
 
-
-    # Retry Gemini request if the service temporarily returns 503
-    max_retries = 3
-
-    for attempt in range(max_retries):
-
-        try:
-
-            response = client.models.generate_content(
-                model="gemini-3.6-flash",
-                contents=prompt,
-                config={
-                    "response_mime_type": "application/json"
-                }
-            )
-
-            text = response.text.strip()
-
-            break
-
-        except Exception as e:
-
-            error_message = str(e)
-
-            # Retry only temporary Gemini 503 errors
-            if "503" in error_message and attempt < max_retries - 1:
-
-                wait_time = 3 * (attempt + 1)
-
-                print(
-                    f"Gemini temporarily unavailable. "
-                    f"Retrying in {wait_time} seconds..."
-                )
-
-                time.sleep(wait_time)
-
-            else:
-
-                raise
-
-
-    try:
-        return json.loads(text)
-
-    except json.JSONDecodeError as e:
-        print("Gemini returned invalid JSON:")
-        print(text)
-
-        raise ValueError(
-            f"Gemini returned invalid JSON: {str(e)}"
-        )
+    return call_gemini(prompt)
