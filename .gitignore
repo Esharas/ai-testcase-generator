@@ -1,1 +1,29 @@
-.test-case-chatbot/.env
+# Python environments and cache
+.venv/
+venv/
+test-case-chatbot/.venv/
+test-case-chatbot/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Generated Excel files
+test-case-chatbot/generated/*.xlsx
+
+# Node.js dependencies
+node_modules/
+
+# Playwright generated files
+test-case-chatbot/playwright_service/test-results/
+test-case-chatbot/playwright_service/playwright-report/
+test-case-chatbot/playwright_service/playwright/.cache/
+
+# Playwright service environment file
+test-case-chatbot/playwright_service/.env
+
+# Mac
+.DS_Store
